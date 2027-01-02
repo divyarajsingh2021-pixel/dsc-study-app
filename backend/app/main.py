@@ -1,4 +1,4 @@
-import os
+import re
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -32,42 +32,39 @@ app = FastAPI(
     version="2.0.0"
 )
 
-# Enable CORS for all frontends (Vite dev server + production Vercel)
+# Enable CORS for configured origins
+is_wildcard = settings.allowed_origins == ["*"] or settings.allowed_origins == "*"
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=not is_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 # ----------------- AUTH DEPENDENCY HELPERS -----------------
 
 async def get_current_user_optional(
     authorization: Optional[str] = Header(None),
-    x_user_id: Optional[str] = Header(None)
 ) -> Optional[dict]:
     """
-    Extracts authenticated user from Authorization Bearer token or fallback headers.
+    Extracts authenticated user from Authorization Bearer token only.
     """
     if authorization:
         user = auth_service.get_user_from_token(authorization)
-        if user:
-            return user
-    if x_user_id:
-        user = auth_service.get_user_by_id(x_user_id)
         if user:
             return user
     return None
 
 async def get_current_user(
     authorization: Optional[str] = Header(None),
-    x_user_id: Optional[str] = Header(None)
 ) -> dict:
     """
     Enforces authentication. Rejects request with 401 if token is missing or invalid.
     """
-    user = await get_current_user_optional(authorization, x_user_id)
+    user = await get_current_user_optional(authorization)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -81,7 +78,7 @@ async def get_admin_user(
     """
     Enforces admin role. Rejects non-admin users with 403 Forbidden.
     """
-    if current_user.get("role") != "Admin" and current_user.get("username") != "admin":
+    if current_user.get("role") != "Admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator privileges required for this action."
@@ -99,18 +96,19 @@ async def root():
 @app.get("/api/health", response_model=HealthResponse)
 async def get_health(current_user: Optional[dict] = Depends(get_current_user_optional)):
     provider_status = await llm_service.check_provider_status()
-    if current_user and current_user.get("role") != "Admin":
-        docs = vector_service.get_documents_for_user(current_user["id"], is_admin=False)
+    if current_user:
+        is_admin = current_user.get("role") == "Admin"
+        doc_count = len(vector_service.get_documents_for_user(current_user["id"], is_admin=is_admin))
     else:
-        docs = vector_service.get_all_documents()
-        
+        doc_count = 0
+
     return HealthResponse(
         status="healthy",
         ollama_connected=provider_status["ollama_connected"],
         ollama_model_available=provider_status["ollama_model_available"],
         groq_configured=provider_status["groq_configured"],
         active_provider=provider_status["active_provider"],
-        document_count=len(docs)
+        document_count=doc_count
     )
 
 @app.get("/api/stats", response_model=StatsResponse)
@@ -127,13 +125,19 @@ async def update_settings(
     admin_user: dict = Depends(get_admin_user)
 ):
     if req.ollama_base_url is not None:
-        settings.ollama_base_url = req.ollama_base_url
+        cleaned_url = req.ollama_base_url.strip().rstrip("/")
+        if not cleaned_url.startswith(("http://", "https://")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="ollama_base_url must start with http:// or https://"
+            )
+        settings.ollama_base_url = cleaned_url
     if req.ollama_model is not None:
         settings.ollama_model = req.ollama_model
     if req.ollama_embed_model is not None:
         settings.ollama_embed_model = req.ollama_embed_model
-    if req.groq_api_key is not None:
-        settings.groq_api_key = req.groq_api_key
+    if req.groq_api_key is not None and req.groq_api_key.strip():
+        settings.groq_api_key = req.groq_api_key.strip()
     if req.groq_model is not None:
         settings.groq_model = req.groq_model
     if req.preferred_provider is not None:
@@ -160,18 +164,34 @@ async def upload_pdf(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user)
 ):
-    if not file.filename.lower().endswith(".pdf"):
+    raw_filename = file.filename or "upload.pdf"
+    base_name = Path(raw_filename).name
+    if not base_name.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only PDF files (.pdf) are supported."
         )
 
+    safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", base_name)
+    if not safe_filename or safe_filename.startswith("."):
+        safe_filename = f"doc_{uuid.uuid4().hex[:8]}.pdf"
+
+    contents = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="File exceeds maximum allowed size of 25 MB."
+        )
+    if not contents.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is not a valid PDF document."
+        )
+
     doc_id = str(uuid.uuid4())[:12]
-    safe_filename = file.filename.replace(" ", "_")
     target_path = UPLOADS_DIR / f"{doc_id}_{safe_filename}"
 
     try:
-        contents = await file.read()
         with open(target_path, "wb") as f:
             f.write(contents)
 
@@ -180,11 +200,11 @@ async def upload_pdf(
         upload_date = datetime.now().strftime("%b %d, %Y %I:%M %p")
 
         if not pages_data:
-            pages_data = [{"page": 1, "text": f"Document: {file.filename}"}]
+            pages_data = [{"page": 1, "text": f"Document: {safe_filename}"}]
 
         chunk_count = await vector_service.add_document(
             doc_id=doc_id,
-            filename=file.filename,
+            filename=safe_filename,
             pages_data=pages_data,
             meta={
                 "upload_date": upload_date,
@@ -198,7 +218,7 @@ async def upload_pdf(
 
         return DocumentInfo(
             id=doc_id,
-            filename=file.filename,
+            filename=safe_filename,
             upload_date=upload_date,
             file_size=meta["file_size"],
             page_count=meta["page_count"],

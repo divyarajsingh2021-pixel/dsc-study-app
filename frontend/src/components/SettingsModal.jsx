@@ -13,7 +13,7 @@ import {
 import { updateAppSettings, fetchHealth } from '../api';
 
 export default function SettingsModal({ isOpen, onClose, onUpdated }) {
-  const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434');
+  const [ollamaUrl, setOllamaUrl] = useState('http://127.0.0.1:11434');
   const [ollamaModel, setOllamaModel] = useState('llama3.1:latest');
   const [ollamaEmbedModel, setOllamaEmbedModel] = useState('nomic-embed-text');
   const [groqApiKey, setGroqApiKey] = useState('');
@@ -48,14 +48,17 @@ export default function SettingsModal({ isOpen, onClose, onUpdated }) {
     setSaving(true);
     setMsg(null);
     try {
-      const res = await updateAppSettings({
+      const payload = {
         ollama_base_url: ollamaUrl,
         ollama_model: ollamaModel,
         ollama_embed_model: ollamaEmbedModel,
-        groq_api_key: groqApiKey,
         groq_model: groqModel,
         preferred_provider: preferredProvider,
-      });
+      };
+      if (groqApiKey.trim()) {
+        payload.groq_api_key = groqApiKey.trim();
+      }
+      const res = await updateAppSettings(payload);
       setHealth(res.status);
       setMsg({ type: 'success', text: 'Settings updated successfully!' });
       if (onUpdated) onUpdated();
