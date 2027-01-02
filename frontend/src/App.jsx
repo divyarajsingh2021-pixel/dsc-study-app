@@ -178,7 +178,7 @@ export default function App() {
               <StatCard
                 title="Documents Uploaded"
                 value={stats.documents_uploaded}
-                subtitle="Indexed in ChromaDB"
+                subtitle="Indexed locally for search"
                 color="blue"
                 icon={FileText}
               />
