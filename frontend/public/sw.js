@@ -1,5 +1,5 @@
-// DSC AI Service Worker v2 (Network-First for fresh updates)
-const CACHE_NAME = 'dsc-cache-v2';
+// DSC AI Service Worker v3 (Network-First for fresh updates)
+const CACHE_NAME = 'dsc-cache-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -21,8 +21,12 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Let API requests pass directly to backend
-  if (event.request.url.includes('/api/')) {
+  // Only cache same-origin GET requests; let API calls pass through directly
+  if (
+    event.request.method !== 'GET' ||
+    !event.request.url.startsWith(self.location.origin) ||
+    event.request.url.includes('/api/')
+  ) {
     return;
   }
 
@@ -45,6 +49,7 @@ self.addEventListener('fetch', (event) => {
           if (event.request.mode === 'navigate') {
             return caches.match('/');
           }
+          return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
         });
       })
   );

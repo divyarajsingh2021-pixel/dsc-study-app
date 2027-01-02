@@ -52,8 +52,8 @@ export default function QAChatView({ documents, preselectedDocId }) {
     setLoading(true);
 
     try {
-      // Send past turns to maintain context
-      const formattedHistory = nextHistory
+      // Send prior turns only; backend appends the current question separately
+      const formattedHistory = messages
         .filter((m) => m.role !== 'system')
         .map((m) => ({ role: m.role, content: m.content }));
 

@@ -42,17 +42,25 @@ export default function DocumentUpload({ onUploaded }) {
       return;
     }
 
+    const MAX_BYTES = 25 * 1024 * 1024;
+    if (file.size > MAX_BYTES) {
+      setError('File exceeds the 25MB upload limit.');
+      return;
+    }
+
+    let timer = null;
     try {
       setUploading(true);
       setUploadProgress(30);
 
       // Simulate step progress while processing vector indexing
-      const timer = setInterval(() => {
+      timer = setInterval(() => {
         setUploadProgress((prev) => (prev < 90 ? prev + 15 : prev));
       }, 300);
 
       const result = await uploadDocument(file);
       clearInterval(timer);
+      timer = null;
       setUploadProgress(100);
 
       setSuccessMsg(`"${file.name}" uploaded and indexed (${result.chunk_count} chunks, ${result.page_count} pages)!`);
@@ -65,6 +73,7 @@ export default function DocumentUpload({ onUploaded }) {
     } catch (err) {
       setError(err.message || 'Failed to upload document');
     } finally {
+      if (timer) clearInterval(timer);
       setUploading(false);
       setTimeout(() => setUploadProgress(0), 1000);
     }
@@ -105,7 +114,7 @@ export default function DocumentUpload({ onUploaded }) {
             <p className="text-sm font-semibold text-slate-800">
               Parsing &amp; Embedding Document Chunks...
             </p>
-            <p className="text-xs text-slate-500 mt-1">Generating ChromaDB vectors &amp; indexing text</p>
+            <p className="text-xs text-slate-500 mt-1">Indexing text &amp; building search vectors</p>
             <div className="w-48 bg-slate-200 h-1.5 rounded-full mt-3 overflow-hidden">
               <div
                 className="bg-blue-600 h-full rounded-full transition-all duration-300"
@@ -122,7 +131,7 @@ export default function DocumentUpload({ onUploaded }) {
               Click to browse or drag and drop your PDF here
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Lecture slides, textbooks, lecture notes, syllabus guides (up to 50MB)
+              Lecture slides, textbooks, lecture notes, syllabus guides (up to 25MB)
             </p>
             <button
               type="button"
