@@ -1,12 +1,14 @@
 import json
+import logging
 import uuid
-import re
 import random
 from typing import List, Dict, Any, Optional
 
 from app.services.vector_service import vector_service
 from app.services.llm_service import llm_service
 from app.models.schemas import QuizQuestion, QuizResponse
+
+logger = logging.getLogger(__name__)
 
 class QuizService:
     async def generate_quiz(
@@ -75,15 +77,12 @@ Rules:
             if not sentences and chunks:
                 sentences = [(chunks[0]["text"][:120], chunks[0])]
 
+            if not sentences:
+                return json.dumps({"questions": []})
+
             random.shuffle(sentences)
-            for idx in range(min(num_questions, max(1, len(sentences)))):
-                target_sent, target_chunk = sentences[idx % len(sentences)]
-                words = target_sent.split()
-                key_phrase = words[0] if len(words) > 0 else "Concept"
-                for w in words:
-                    if len(w) > 5 and w[0].isupper():
-                        key_phrase = w
-                        break
+            for idx in range(min(num_questions, len(sentences))):
+                target_sent, target_chunk = sentences[idx]
 
                 q_text = f"According to the study material on Page {target_chunk['page']}, which statement accurately describes the following concept: '{target_sent[:70]}...'?"
                 correct_opt = target_sent
@@ -115,9 +114,14 @@ Rules:
         parsed_questions = []
         try:
             parsed_data = llm_service.clean_json_response(resp_text)
-            raw_qs = parsed_data.get("questions", [])
+            raw_qs = parsed_data.get("questions", []) if isinstance(parsed_data, dict) else []
+            if not isinstance(raw_qs, list):
+                raise ValueError("Quiz response 'questions' must be a list")
             for i, q in enumerate(raw_qs, 1):
-                options = q.get("options", [])
+                if not isinstance(q, dict):
+                    continue
+                raw_options = q.get("options", [])
+                options = [str(o) for o in raw_options] if isinstance(raw_options, list) else []
                 while len(options) < 4:
                     options.append(f"Option {chr(65 + len(options))}")
                 options = options[:4]
@@ -126,18 +130,18 @@ Rules:
                 if isinstance(correct_ans, str):
                     letter_map = {"A": 0, "B": 1, "C": 2, "D": 3}
                     correct_ans = letter_map.get(correct_ans.strip().upper(), 0)
-                elif not isinstance(correct_ans, int) or correct_ans < 0 or correct_ans > 3:
+                elif isinstance(correct_ans, bool) or not isinstance(correct_ans, int) or correct_ans < 0 or correct_ans > 3:
                     correct_ans = 0
 
                 parsed_questions.append(QuizQuestion(
                     id=i,
-                    question=q.get("question", f"Question {i}"),
+                    question=str(q.get("question", f"Question {i}")),
                     options=options,
                     correct_answer=correct_ans,
-                    explanation=q.get("explanation", "Correct based on the uploaded material.")
+                    explanation=str(q.get("explanation", "Correct based on the uploaded material."))
                 ))
         except Exception as e:
-            print(f"Error parsing quiz JSON from {provider}: {e}")
+            logger.warning("Error parsing quiz JSON from %s: %s", provider, e)
             offline_json = json.loads(offline_quiz_fallback())
             for i, q in enumerate(offline_json.get("questions", []), 1):
                 parsed_questions.append(QuizQuestion(
