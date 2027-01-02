@@ -30,12 +30,14 @@ export default function MockTestView({ documents, preselectedDocId, onQuizFinish
   const [reviewMode, setReviewMode] = useState(false);
 
   useEffect(() => {
-    if (preselectedDocId) {
+    if (preselectedDocId && documents.some((d) => d.id === preselectedDocId)) {
       setSelectedDocId(preselectedDocId);
-    } else if (documents.length > 0 && !selectedDocId) {
+    } else if (documents.length > 0 && !documents.some((d) => d.id === selectedDocId)) {
       setSelectedDocId(documents[0].id);
+    } else if (documents.length === 0) {
+      setSelectedDocId('');
     }
-  }, [documents, preselectedDocId]);
+  }, [documents, preselectedDocId, selectedDocId]);
 
   const handleStartQuiz = async (e) => {
     e.preventDefault();
@@ -91,7 +93,7 @@ export default function MockTestView({ documents, preselectedDocId, onQuizFinish
   const handleNext = async () => {
     if (isLastQuestion) {
       setQuizFinished(true);
-      if (score / totalQ >= 0.6) {
+      if (totalQ > 0 && score / totalQ >= 0.6) {
         try {
           confetti({
             particleCount: 80,

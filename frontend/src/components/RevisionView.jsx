@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Zap, 
   Download, 
@@ -20,14 +20,23 @@ export default function RevisionView({ documents, preselectedDocId, onRevisionGe
   const [error, setError] = useState(null);
   const [sheet, setSheet] = useState(null);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef(null);
 
   useEffect(() => {
-    if (preselectedDocId) {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (preselectedDocId && documents.some((d) => d.id === preselectedDocId)) {
       setSelectedDocId(preselectedDocId);
-    } else if (documents.length > 0 && !selectedDocId) {
+    } else if (documents.length > 0 && !documents.some((d) => d.id === selectedDocId)) {
       setSelectedDocId(documents[0].id);
+    } else if (documents.length === 0) {
+      setSelectedDocId('');
     }
-  }, [documents, preselectedDocId]);
+  }, [documents, preselectedDocId, selectedDocId]);
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -49,11 +58,18 @@ export default function RevisionView({ documents, preselectedDocId, onRevisionGe
     }
   };
 
-  const handleCopyMarkdown = () => {
-    if (sheet?.raw_markdown) {
-      navigator.clipboard.writeText(sheet.raw_markdown);
+  const handleCopyMarkdown = async () => {
+    if (!sheet?.raw_markdown) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(sheet.raw_markdown);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      setError('Could not copy to clipboard.');
     }
   };
 
